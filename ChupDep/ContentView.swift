@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @StateObject private var camera = CameraModel()
-    @StateObject private var motion = MotionManager()
+    @State private var motion = MotionManager()
     @StateObject private var guidance = GuidanceEngine()
     @StateObject private var scene = SceneTracker()
     @Environment(\.scenePhase) private var scenePhase
@@ -45,6 +45,10 @@ struct ContentView: View {
         }
         .statusBarHidden()
         .sheet(isPresented: $showAISettings) { AISettingsSheet() }
+        .onChange(of: camera.burst == nil) { _, closed in
+            // Đang xem lại ảnh: tắt camera cho máy nghỉ.
+            if closed { camera.start(); motion.start() } else { camera.stop(); motion.stop() }
+        }
         .sheet(item: $camera.burst) { burst in
             ReviewSheet(burst: burst,
                         context: (scene: scene.current.title,
@@ -291,7 +295,8 @@ struct ContentView: View {
             row("Khớp người", "\(r.joints.count)/19 · cao \(Int((r.personHeightRatio ?? 0) * 100))%")
             row("Nhãn", r.sceneLabels.prefix(3).map { "\($0.id) \(Int($0.confidence * 100))" }.joined(separator: ", "))
             row("Điểm cảnh", scene.debugScores)
-            row("Vision", String(format: "%.0f ms · %.0f fps", r.analysisMs, r.fps))
+            row("Vision", String(format: "%.0f ms · %.0f lần/giây", r.analysisMs, r.fps))
+            row("Nhiệt máy", thermalText)
             if !guidance.others.isEmpty {
                 row("Lỗi khác", guidance.others.map(\.title).joined(separator: ", "))
             }
@@ -299,6 +304,16 @@ struct ContentView: View {
         .font(.caption.monospacedDigit())
         .padding(10)
         .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var thermalText: String {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: "bình thường"
+        case .fair: "hơi ấm"
+        case .serious: "nóng — đã giảm tải"
+        case .critical: "rất nóng"
+        @unknown default: "?"
+        }
     }
 
     private func row(_ k: String, _ v: String) -> some View {

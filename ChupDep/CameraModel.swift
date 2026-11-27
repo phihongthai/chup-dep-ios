@@ -30,6 +30,15 @@ final class CameraModel: NSObject, ObservableObject {
     private let videoOutput = AVCaptureVideoDataOutput()
     private let photoOutput = AVCapturePhotoOutput()
     private let analyzer = VisionAnalyzer()
+
+    /// Số lần phân tích mỗi giây. 12 là đủ mượt cho hướng dẫn mà máy không nóng.
+    /// Máy nóng lên (thermalState ≥ .serious) thì tự hạ xuống 6.
+    private var analysisInterval: CFTimeInterval {
+        ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue ? 1.0 / 6 : 1.0 / 12
+    }
+    private var lastAnalysis: CFTimeInterval = 0
+    /// Đọc/ghi trên videoQueue.
+    private var analysisPaused = false
     private var configured = false
 
     func start() {
@@ -45,6 +54,11 @@ final class CameraModel: NSObject, ObservableObject {
         default:
             status = .denied
         }
+    }
+
+    /// Tạm dừng phân tích Vision (camera vẫn chạy), ví dụ khi đang chụp liên tiếp.
+    func setAnalysisPaused(_ paused: Bool) {
+        videoQueue.async { [weak self] in self?.analysisPaused = paused }
     }
 
     func stop() {
@@ -108,6 +122,7 @@ final class CameraModel: NSObject, ObservableObject {
     func captureBurst() {
         guard !isCapturing else { return }
         isCapturing = true
+        setAnalysisPaused(true) // nhường CPU cho chụp + chấm ảnh
         sessionQueue.async { [weak self] in
             guard let self, self.session.isRunning else {
                 DispatchQueue.main.async { self?.isCapturing = false }
@@ -142,6 +157,7 @@ final class CameraModel: NSObject, ObservableObject {
                 let burst = BurstPicker.rank(datas)
                 DispatchQueue.main.async {
                     self.isCapturing = false
+                    self.setAnalysisPaused(false)
                     if let burst { self.burst = burst } else { self.flash("Chụp lỗi") }
                 }
             }
@@ -176,7 +192,10 @@ final class CameraModel: NSObject, ObservableObject {
 
 extension CameraModel: AVCaptureVideoDataOutputSampleBufferDelegate {
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let now = CACurrentMediaTime()
+        guard !analysisPaused, now - lastAnalysis >= analysisInterval,
+              let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        lastAnalysis = now
         let r = analyzer.analyze(pixelBuffer: buffer)
         DispatchQueue.main.async { self.result = r }
     }

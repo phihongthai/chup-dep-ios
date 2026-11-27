@@ -17,7 +17,11 @@ final class VisionAnalyzer {
 
     // Nhận diện cảnh tốn hơn và cảnh ít thay đổi -> chạy thưa hơn.
     private let classifyInterval: CFTimeInterval = 0.5
-    private let horizonInterval: CFTimeInterval = 0.2
+    private let horizonInterval: CFTimeInterval = 0.33
+    /// Khung người ít đổi và đã có khung xương bù -> chạy thưa.
+    private let humanInterval: CFTimeInterval = 0.25
+    private var lastHuman: CFTimeInterval = 0
+    private var lastHumanBox: CGRect?
     private var lastClassify: CFTimeInterval = 0
     private var lastHorizon: CFTimeInterval = 0
     private var lastFrame: CFTimeInterval = 0
@@ -37,7 +41,9 @@ final class VisionAnalyzer {
 
     func analyze(pixelBuffer: CVPixelBuffer) -> AnalysisResult {
         let start = CACurrentMediaTime()
-        var requests: [VNRequest] = [poseRequest, humanRequest]
+        var requests: [VNRequest] = [poseRequest]
+        let runHuman = start - lastHuman >= humanInterval
+        if runHuman { requests.append(humanRequest); lastHuman = start }
 
         let runClassify = start - lastClassify >= classifyInterval
         let runHorizon = start - lastHorizon >= horizonInterval
@@ -63,8 +69,13 @@ final class VisionAnalyzer {
         }
 
         // --- Khung người ---
-        if let human = humanRequest.results?.max(by: { area($0.boundingBox) < area($1.boundingBox) }) {
-            result.personBox = flip(human.boundingBox)
+        if runHuman {
+            lastHumanBox = humanRequest.results?
+                .max(by: { area($0.boundingBox) < area($1.boundingBox) })
+                .map { flip($0.boundingBox) }
+        }
+        if let box = lastHumanBox { // cũ tối đa 0,25 giây
+            result.personBox = box
         } else if !result.joints.isEmpty {
             result.personBox = boxFromJoints(result.joints)
         }
